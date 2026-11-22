@@ -69,7 +69,6 @@ class FileType(Enum):
 
 _next_port = 50000  # auto-assigned base port
 
-
 @dataclass
 class StreamConfig:
     """Configuration for a single data stream.
@@ -111,10 +110,6 @@ class StreamConfig:
             )
 
 
-# ---------------------------------------------------------------------------
-# Individual stream worker
-# ---------------------------------------------------------------------------
-
 class StreamWorker:
     """Replays one data file over a Unix socket.
 
@@ -131,10 +126,6 @@ class StreamWorker:
         self._thread: Optional[threading.Thread] = None
         self._stop_event = threading.Event()
 
-    # ------------------------------------------------------------------
-    # Public interface
-    # ------------------------------------------------------------------
-
     def start(self):
         """Spawn the worker thread."""
         self._thread = threading.Thread(
@@ -149,10 +140,6 @@ class StreamWorker:
         self._stop_event.set()
         if self._thread:
             self._thread.join(timeout=5)
-
-    # ------------------------------------------------------------------
-    # Internal helpers
-    # ------------------------------------------------------------------
 
     def _run(self):
         host = "127.0.0.1"
@@ -201,10 +188,6 @@ class StreamWorker:
             self._stream_bin(conn)
         else:
             raise ValueError(f"Unknown file type: {ft}")
-
-    # ------------------------------------------------------------------
-    # CSV streaming
-    # ------------------------------------------------------------------
 
     def _stream_csv(self, conn: socket.socket):
         ts_col = self.config.timestamp_col
@@ -259,7 +242,7 @@ class StreamWorker:
     # ------------------------------------------------------------------
 
     # Packet layout (little-endian):
-    #   Bytes  0– 7 : magic sequence  (4 × uint16 = 0xAD9C repeated)
+    #   Bytes  0–7 : magic sequence  (4 × uint16 = 0xAD9C repeated)
     #   Bytes  8–11 : num_hits        (uint32)
     #   Bytes 12–19 : utime           (uint64, microseconds since UNIX epoch)
     #   Bytes 20–23 : padding         (4 bytes, ignored)
@@ -400,32 +383,6 @@ class StreamWorker:
 
         self.log.info("Finished replaying %s", sync_dir)
 
-    # ------------------------------------------------------------------
-    # Generic binary streaming  (original placeholder, kept for compat)
-    # ------------------------------------------------------------------
-
-    def _stream_bin(self, conn: socket.socket):
-        """Stream a generic binary file one record at a time.
-
-        Uses self.config.record_size bytes per record.  No timestamp-based
-        pacing — records are sent as fast as the socket allows.
-        """
-        record_size = self.config.record_size  # validated in StreamConfig
-        with open(self.config.file_path, "rb") as f:
-            while not self._stop_event.is_set():
-                record = f.read(record_size)
-                if len(record) == 0:
-                    break
-                if len(record) < record_size:
-                    self.log.warning("Partial record at EOF; discarding")
-                    break
-                self._send_all(conn, record)
-        self.log.info("Finished replaying %s", self.config.file_path)
-
-    # ------------------------------------------------------------------
-    # Utility
-    # ------------------------------------------------------------------
-
     def _send_all(self, conn: socket.socket, data: bytes):
         """Send all bytes, retrying on partial sends."""
         total = 0
@@ -435,10 +392,6 @@ class StreamWorker:
                 raise BrokenPipeError("Socket connection broken")
             total += sent
 
-
-# ---------------------------------------------------------------------------
-# Stream manager
-# ---------------------------------------------------------------------------
 
 class StreamManager:
     """Coordinates multiple StreamWorkers.
@@ -484,30 +437,35 @@ class StreamManager:
                 w._thread.join()
 
 
-# ---------------------------------------------------------------------------
-# Entry point example
-# ---------------------------------------------------------------------------
-
 if __name__ == "__main__":
     dataset_dir   = "nclt_dataset"
     session_date  = "2012-09-28"
-    vel_dir       = os.path.join(dataset_dir, "velodyne_data", session_date)
 
     configs = [
         StreamConfig(
-            name      = "odometry",
+            name = "odometry",
             file_path = os.path.join(dataset_dir, "sensor_data", session_date, "odometry_mu_100hz.csv"),
-            file_type = FileType.CSV,
+            file_type = FileType.CSV
+        ),
+        StreamConfig(
+            name = "imu",
+            file_path = os.path.join(dataset_dir, "sensor_data", session_date, "ms25.csv"),
+            file_type = FileType.CSV
+        ),
+        StreamConfig(
+            name = "imu_euler",
+            file_path = os.path.join(dataset_dir, "sensor_data", session_date, "ms25_euler.csv"),
+            file_type = FileType.CSV
         ),
         StreamConfig(
             name      = "velodyne_hits",
-            file_path = os.path.join(vel_dir, "velodyne_hits.bin"),
-            file_type = FileType.VEL_HITS,
+            file_path = os.path.join(dataset_dir, "velodyne_data", session_date, "velodyne_hits.bin"),
+            file_type = FileType.VEL_HITS
         ),
         StreamConfig(
-            name      = "velodyne_sync",
-            file_path = os.path.join(vel_dir, "velodyne_sync"),
-            file_type = FileType.VEL_SYNC,
+            name = "velodyne_sync",
+            file_path = os.path.join(dataset_dir, "velodyne_data", session_date, "velodyne_sync"),
+            file_type = FileType.VEL_SYNC
         ),
     ]
 
