@@ -52,7 +52,6 @@ Output
 
 import argparse
 import csv
-import logging
 import math
 import os
 import socket
@@ -65,15 +64,8 @@ from typing import Callable, Optional
 import numpy as np
 import matplotlib.pyplot as plt
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-)
-
 HOST = "127.0.0.1"
 
-# Maps stream name → TCP port.  Must match the order StreamConfig objects are
-# created in data_stream.py (ports are auto-assigned starting at 50000).
 STREAM_PORTS: dict[str, int] = {
     "odometry":      50000,
     "imu":           50001,
@@ -85,35 +77,27 @@ STREAM_PORTS: dict[str, int] = {
 @dataclass
 class OdometryRecord:
     """odometry_mu_100hz.csv — columns: utime, x, y, z, r, p, h"""
-    utime: int       # µs
-    x: float         # m
-    y: float         # m
-    z: float         # m
-    roll: float      # rad
-    pitch: float     # rad
-    heading: float   # rad
-
+    utime: int
+    x: float
+    y: float
+    z: float
+    roll: float
+    pitch: float
+    heading: float 
 
 @dataclass
 class ImuRecord:
-    """ms25.csv — columns: utime, mx, my, mz, ax, ay, az, p, q, r
-    (Table 8 in the NCLT paper)
-      fields 2-4  : 3-DOF magnetic field strength (Gauss)
-      fields 5-7  : 3-DOF acceleration vector     (m/s²)
-      fields 8-10 : 3-DOF angular rotation rates
-                    for roll, pitch, and heading   (rad/s)
-    """
+    """ms25.csv — columns: utime, mx, my, mz, ax, ay, az, p, q, r"""
     utime: int
-    mx: float    # magnetic field x (Gauss)
+    mx: float
     my: float
     mz: float
-    ax: float    # acceleration x (m/s²)
+    ax: float
     ay: float
     az: float
-    p: float     # angular rate roll  (rad/s)
-    q: float     # angular rate pitch (rad/s)
-    r: float     # angular rate yaw   (rad/s)
-
+    p: float
+    q: float
+    r: float 
 
 @dataclass
 class ImuEulerRecord:
@@ -136,7 +120,7 @@ class VelodyneHitsPacket:
 @dataclass
 class VelodyneSyncScan:
     """One scan from velodyne_sync/."""
-    utime: int        # µs
+    utime: int 
     num_pts: int
     # Each point: (x_m, y_m, z_m, intensity, laser_id)
     points: list[tuple[float, float, float, int, int]]
@@ -161,27 +145,24 @@ def _connect_with_retry(
     retry_interval: float = 2.0,
 ) -> Optional[socket.socket]:
     """Keep trying to connect until successful or stop_event is set."""
-    log = logging.getLogger(f"ekf.{name}")
     while not stop_event.is_set():
         try:
             sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             sock.connect((host, port))
-            log.info("Connected to %s:%d", host, port)
+            print(f"Connected to {host}:{port}")
             return sock
         except ConnectionRefusedError:
-            log.info("Port %d not ready, retrying in %.1fs…", port, retry_interval)
+            print("Port %d not ready, retrying in %.1fs…" % (port, retry_interval))
             sock.close()
             time.sleep(retry_interval)
     return None
 
 class _BaseReader:
-    """Common lifecycle for a stream reader thread."""
 
     def __init__(self, name: str, port: int, print_stream: bool):
         self.name = name
         self.port = port
         self.print_stream = print_stream
-        self.log = logging.getLogger(f"ekf.{name}")
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
 
@@ -205,10 +186,10 @@ class _BaseReader:
         try:
             self._read_loop(sock)
         except (BrokenPipeError, ConnectionResetError, OSError) as exc:
-            self.log.warning("Connection lost: %s", exc)
+            print(f"Connection lost: {exc}")
         finally:
             sock.close()
-            self.log.info("Reader stopped")
+            print("Reader stopped")
 
     def _read_loop(self, sock: socket.socket):
         raise NotImplementedError
@@ -236,7 +217,7 @@ class CsvReader(_BaseReader):
         while not self._stop.is_set():
             chunk = sock.recv(4096)
             if not chunk:
-                self.log.info("Server closed connection")
+                print("Server closed connection")
                 break
             self._buf += chunk
 
@@ -251,7 +232,7 @@ class CsvReader(_BaseReader):
                 try:
                     record = self._decode(fields)
                 except (ValueError, IndexError) as exc:
-                    self.log.warning("Decode error on '%s': %s", line, exc)
+                    print(f"Decode error on '{line}':'{exc}'")
                     continue
 
                 self._on_record(record)
@@ -271,13 +252,13 @@ class CsvReader(_BaseReader):
 class VelHitsReader(_BaseReader):
     """Reads the velodyne_hits binary stream."""
 
-    _MAGIC       = b'\x9c\xad' * 4   # 8 bytes
-    _MAGIC_SZ    = 8
-    _HDR_FMT     = '<IQ4s'           # num_hits(u32), utime(u64), pad(4)
-    _HDR_SZ      = struct.calcsize(_HDR_FMT)
-    _POINT_SZ    = 8
+    _MAGIC = b'\x9c\xad' * 4   # 8 bytes
+    _MAGIC_SZ = 8
+    _HDR_FMT = '<IQ4s' # num_hits(u32), utime(u64), pad(4)
+    _HDR_SZ = struct.calcsize(_HDR_FMT)
+    _POINT_SZ = 8
     _POINT_SCALE = 0.005
-    _POINT_BIAS  = -100.0
+    _POINT_BIAS = -100.0
 
     def __init__(self, name: str, port: int, print_stream: bool, ekf: "ExtendedKalmanFilter"):
         super().__init__(name, port, print_stream)
@@ -285,21 +266,18 @@ class VelHitsReader(_BaseReader):
 
     def _read_loop(self, sock: socket.socket):
         while not self._stop.is_set():
-            # --- Magic ---
             magic = _recv_exactly(sock, self._MAGIC_SZ)
             if magic is None:
-                self.log.info("Server closed connection")
+                print("Server closed connection")
                 break
             if magic != self._MAGIC:
-                self.log.warning("Unexpected magic bytes; stream may be mis-framed")
+                print("Unexpected magic bytes; stream may be mis-framed")
 
-            # --- Header ---
             hdr_raw = _recv_exactly(sock, self._HDR_SZ)
             if hdr_raw is None:
                 break
             num_hits, utime, _pad = struct.unpack(self._HDR_FMT, hdr_raw)
 
-            # --- Points ---
             points_raw = _recv_exactly(sock, num_hits * self._POINT_SZ)
             if points_raw is None:
                 break
@@ -351,7 +329,7 @@ class VelSyncReader(_BaseReader):
             # --- Per-scan header ---
             hdr_raw = _recv_exactly(sock, self._HDR_SZ)
             if hdr_raw is None:
-                self.log.info("Server closed connection")
+                print("Server closed connection")
                 break
             utime, num_pts = struct.unpack(self._HDR_FMT, hdr_raw)
 
@@ -391,12 +369,12 @@ class VelSyncReader(_BaseReader):
 
 def _decode_odometry(fields: list[str]) -> OdometryRecord:
     return OdometryRecord(
-        utime   = int(fields[0]),
-        x       = float(fields[1]),
-        y       = float(fields[2]),
-        z       = float(fields[3]),
-        roll    = float(fields[4]),
-        pitch   = float(fields[5]),
+        utime = int(fields[0]),
+        x = float(fields[1]),
+        y = float(fields[2]),
+        z = float(fields[3]),
+        roll = float(fields[4]),
+        pitch = float(fields[5]),
         heading = float(fields[6]),
     )
 
@@ -404,23 +382,23 @@ def _decode_odometry(fields: list[str]) -> OdometryRecord:
 def _decode_imu(fields: list[str]) -> ImuRecord:
     return ImuRecord(
         utime = int(fields[0]),
-        mx    = float(fields[1]),
-        my    = float(fields[2]),
-        mz    = float(fields[3]),
-        ax    = float(fields[4]),
-        ay    = float(fields[5]),
-        az    = float(fields[6]),
-        p     = float(fields[7]),
-        q     = float(fields[8]),
-        r     = float(fields[9]),
+        mx = float(fields[1]),
+        my = float(fields[2]),
+        mz = float(fields[3]),
+        ax = float(fields[4]),
+        ay = float(fields[5]),
+        az = float(fields[6]),
+        p = float(fields[7]),
+        q = float(fields[8]),
+        r = float(fields[9]),
     )
 
 
 def _decode_imu_euler(fields: list[str]) -> ImuEulerRecord:
     return ImuEulerRecord(
-        utime   = int(fields[0]),
-        roll    = float(fields[1]),
-        pitch   = float(fields[2]),
+        utime = int(fields[0]),
+        roll = float(fields[1]),
+        pitch = float(fields[2]),
         heading = float(fields[3]),
     )
 
@@ -436,21 +414,21 @@ class ExtendedKalmanFilter:
     """
 
     # Process noise — control uncertainty (σ for each wheel speed, heading)
-    _SIGMA_VR   = 0.05
-    _SIGMA_VL   = 0.05
+    _SIGMA_VR = 0.05
+    _SIGMA_VL = 0.05
     _SIGMA_DPSI = 0.005
 
     # Process noise — constant-velocity model (rates drift slowly)
-    _SIGMA_PHI   = 1e-4
+    _SIGMA_PHI = 1e-4
     _SIGMA_THETA = 1e-4
-    _SIGMA_P     = 1e-3
-    _SIGMA_Q     = 1e-3
-    _SIGMA_R     = 1e-3
+    _SIGMA_P  = 1e-3
+    _SIGMA_Q = 1e-3
+    _SIGMA_R = 1e-3
 
     # Measurement noise — IMU euler angles
-    _SIGMA_MEAS_PHI   = 0.01
+    _SIGMA_MEAS_PHI = 0.01
     _SIGMA_MEAS_THETA = 0.01
-    _SIGMA_MEAS_PSI   = 0.05
+    _SIGMA_MEAS_PSI = 0.05
 
     # Measurement noise — IMU angular rates
     _SIGMA_MEAS_P = 0.05
@@ -468,7 +446,7 @@ class ExtendedKalmanFilter:
         self._prev_odom: Optional[OdometryRecord] = None
 
         # Latest IMU buffers (most recent measurement, thread-safe via lock)
-        self._last_imu:       Optional[ImuRecord]       = None
+        self._last_imu: Optional[ImuRecord] = None
         self._last_imu_euler: Optional[ImuEulerRecord]  = None
 
         # CSV writer
@@ -476,19 +454,14 @@ class ExtendedKalmanFilter:
         self._csv_file = open(output_csv, "w", newline="")
         self._csv_writer = csv.writer(self._csv_file)
         self._csv_writer.writerow([
-            "utime",
-            "odom_x", "odom_y", "odom_z",
-            "odom_phi", "odom_theta", "odom_psi",
+            "utime", "odom_x", "odom_y", "odom_z", "odom_phi", "odom_theta", "odom_psi",
             "corr_x", "corr_y", "corr_phi", "corr_theta", "corr_psi",
-            "ekf_x", "ekf_y", "ekf_phi", "ekf_theta", "ekf_psi",
-            "pos_error_m",
+            "ekf_x", "ekf_y", "ekf_phi", "ekf_theta", "ekf_psi", "pos_error_m",
         ])
 
         # Trajectory history for final plot
-        self._odom_traj:  list[tuple[float, float]] = []
-        self._ekf_traj:   list[tuple[float, float]] = []
-
-        self._log = logging.getLogger("ekf.EKF")
+        self._odom_traj: list[tuple[float, float]] = []
+        self._ekf_traj: list[tuple[float, float]] = []
 
     def update_odometry(self, record: OdometryRecord) -> None:
         """Process model step + IMU measurement update triggered by odometry."""
@@ -501,10 +474,10 @@ class ExtendedKalmanFilter:
             if dt <= 0:
                 return
 
-            dx   = record.x   - self._prev_odom.x
-            dy   = record.y   - self._prev_odom.y
+            dx = record.x   - self._prev_odom.x
+            dy = record.y   - self._prev_odom.y
             dist = math.sqrt(dx**2 + dy**2)
-            vc   = dist / dt
+            vc = dist / dt
             delta_psi = _wrap_angle(record.heading - self._prev_odom.heading)
 
             self._predict(vc, delta_psi, dt)
@@ -520,11 +493,11 @@ class ExtendedKalmanFilter:
                 self._x[idx] = _wrap_angle(self._x[idx])
 
             # --- compute corrections relative to raw odometry ---
-            corr_x     = self._x[self._IX]     - record.x
-            corr_y     = self._x[self._IY]     - record.y
-            corr_phi   = _wrap_angle(self._x[self._IPHI]   - record.roll)
+            corr_x = self._x[self._IX] - record.x
+            corr_y = self._x[self._IY] - record.y
+            corr_phi = _wrap_angle(self._x[self._IPHI] - record.roll)
             corr_theta = _wrap_angle(self._x[self._ITHETA] - record.pitch)
-            corr_psi   = _wrap_angle(self._x[self._IPSI]   - record.heading)
+            corr_psi = _wrap_angle(self._x[self._IPSI] - record.heading)
 
             pos_err = math.sqrt(corr_x**2 + corr_y**2)
 
@@ -533,12 +506,10 @@ class ExtendedKalmanFilter:
                 record.utime,
                 f"{record.x:.6f}",   f"{record.y:.6f}",   f"{record.z:.6f}",
                 f"{record.roll:.6f}", f"{record.pitch:.6f}", f"{record.heading:.6f}",
-                f"{corr_x:.6f}",   f"{corr_y:.6f}",
-                f"{corr_phi:.6f}", f"{corr_theta:.6f}", f"{corr_psi:.6f}",
-                f"{self._x[self._IX]:.6f}",     f"{self._x[self._IY]:.6f}",
-                f"{self._x[self._IPHI]:.6f}",   f"{self._x[self._ITHETA]:.6f}",
-                f"{self._x[self._IPSI]:.6f}",
-                f"{pos_err:.6f}",
+                f"{corr_x:.6f}",   f"{corr_y:.6f}", f"{corr_phi:.6f}", f"{corr_theta:.6f}", 
+                f"{corr_psi:.6f}", f"{self._x[self._IX]:.6f}", f"{self._x[self._IY]:.6f}",
+                f"{self._x[self._IPHI]:.6f}", f"{self._x[self._ITHETA]:.6f}",
+                f"{self._x[self._IPSI]:.6f}", f"{pos_err:.6f}"
             ])
             self._csv_file.flush()
 
@@ -569,16 +540,15 @@ class ExtendedKalmanFilter:
         """Flush the CSV, close it, and save the trajectory comparison plot."""
         self._csv_file.flush()
         self._csv_file.close()
-        self._log.info("Results written to %s", self._csv_path)
 
         if len(self._odom_traj) < 2:
-            self._log.warning("Not enough data to plot")
+            print("Not enough data to plot")
             return
 
         odom_x = [p[0] for p in self._odom_traj]
         odom_y = [p[1] for p in self._odom_traj]
-        ekf_x  = [p[0] for p in self._ekf_traj]
-        ekf_y  = [p[1] for p in self._ekf_traj]
+        ekf_x = [p[0] for p in self._ekf_traj]
+        ekf_y = [p[1] for p in self._ekf_traj]
 
         fig, axes = plt.subplots(1, 2, figsize=(14, 6))
 
@@ -596,9 +566,7 @@ class ExtendedKalmanFilter:
         # --- position correction magnitude over time ---
         ax2 = axes[1]
         n = len(odom_x)
-        corr = [math.sqrt((ekf_x[i] - odom_x[i])**2 +
-                          (ekf_y[i] - odom_y[i])**2)
-                for i in range(n)]
+        corr = [math.sqrt((ekf_x[i] - odom_x[i])**2 + (ekf_y[i] - odom_y[i])**2) for i in range(n)]
         ax2.plot(corr, linewidth=0.6, color="seagreen")
         ax2.set_xlabel("Odometry step")
         ax2.set_ylabel("Position correction magnitude (m)")
@@ -608,7 +576,7 @@ class ExtendedKalmanFilter:
         fig.tight_layout()
         fig.savefig(plot_path, dpi=150)
         plt.close(fig)
-        self._log.info("Trajectory plot saved to %s", plot_path)
+        print(f"Trajectory plot saved to {plot_path}")
 
     def _initialize(self, record: OdometryRecord) -> None:
         self._x = np.array([
@@ -633,10 +601,7 @@ class ExtendedKalmanFilter:
             1.0,    # r
         ])
         self._prev_odom = record
-        self._log.info(
-            "EKF initialized at x=%.3f y=%.3f psi=%.3f",
-            record.x, record.y, record.heading,
-        )
+        print("EKF initialized at x=%.3f y=%.3f psi=%.3f" % (record.x, record.y, record.heading))
 
     def _predict(self, vc: float, delta_psi: float, dt: float) -> None:
         x = self._x
@@ -665,26 +630,26 @@ class ExtendedKalmanFilter:
         # --- Jacobian of f w.r.t. state  F = df/dx  (8×8) ---
         F = np.eye(8)
         # d(x_next)/d(psi)  — position depends on heading, not pitch
-        F[self._IX, self._IPSI]       = -vc * math.sin(psi) * dt
-        F[self._IY, self._IPSI]       =  vc * math.cos(psi) * dt
+        F[self._IX, self._IPSI] = -vc * math.sin(psi) * dt
+        F[self._IY, self._IPSI] =  vc * math.cos(psi) * dt
         # d(phi_next)/d(phi, theta, p, q, r)
-        F[self._IPHI, self._IPHI]     = 1 + (q * math.cos(phi) - r * math.sin(phi)) * math.tan(theta) * dt
-        F[self._IPHI, self._ITHETA]   = (q * math.sin(phi) + r * math.cos(phi)) / (math.cos(theta)**2 + 1e-12) * dt
-        F[self._IPHI, self._IP]       = dt
-        F[self._IPHI, self._IQ]       = math.sin(phi) * math.tan(theta) * dt
-        F[self._IPHI, self._IR]       = math.cos(phi) * math.tan(theta) * dt
+        F[self._IPHI, self._IPHI] = 1 + (q * math.cos(phi) - r * math.sin(phi)) * math.tan(theta) * dt
+        F[self._IPHI, self._ITHETA] = (q * math.sin(phi) + r * math.cos(phi)) / (math.cos(theta)**2 + 1e-12) * dt
+        F[self._IPHI, self._IP] = dt
+        F[self._IPHI, self._IQ] = math.sin(phi) * math.tan(theta) * dt
+        F[self._IPHI, self._IR] = math.cos(phi) * math.tan(theta) * dt
         # d(theta_next)/d(phi, q, r)
-        F[self._ITHETA, self._IPHI]   = (-q * math.sin(phi) - r * math.cos(phi)) * dt
-        F[self._ITHETA, self._IQ]     =  math.cos(phi) * dt
-        F[self._ITHETA, self._IR]     = -math.sin(phi) * dt
+        F[self._ITHETA, self._IPHI] = (-q * math.sin(phi) - r * math.cos(phi)) * dt
+        F[self._ITHETA, self._IQ] =  math.cos(phi) * dt
+        F[self._ITHETA, self._IR] = -math.sin(phi) * dt
 
         # --- Jacobian of f w.r.t. control  G = df/du  (8×3) ---
         # u = [vc, vc, delta_psi]  (vr ≈ vl ≈ vc here)
         G = np.zeros((8, 3))
-        G[self._IX, 0]    = 0.5 * math.cos(psi) * dt   # d(x)/d(vr)
-        G[self._IX, 1]    = 0.5 * math.cos(psi) * dt   # d(x)/d(vl)
-        G[self._IY, 0]    = 0.5 * math.sin(psi) * dt
-        G[self._IY, 1]    = 0.5 * math.sin(psi) * dt
+        G[self._IX, 0] = 0.5 * math.cos(psi) * dt   # d(x)/d(vr)
+        G[self._IX, 1] = 0.5 * math.cos(psi) * dt   # d(x)/d(vl)
+        G[self._IY, 0] = 0.5 * math.sin(psi) * dt
+        G[self._IY, 1] = 0.5 * math.sin(psi) * dt
         G[self._IPSI, 2]  = 1.0                           # d(psi)/d(delta_psi)
 
         # --- Process noise covariance  Q  (Eq. 9) ---
@@ -838,8 +803,6 @@ def main():
     ekf     = ExtendedKalmanFilter(output_csv=args.output_csv)
     readers = _build_readers(args.print_stream, ekf)
 
-    log = logging.getLogger("ekf")
-    log.info("Starting %d stream reader(s)…", len(readers))
     for r in readers:
         r.start()
 
@@ -847,7 +810,7 @@ def main():
         while True:
             time.sleep(1)
     except KeyboardInterrupt:
-        log.info("Shutting down…")
+        print("Shutting down…")
         for r in readers:
             r.stop()
         ekf.finish(plot_path=args.output_plot)
