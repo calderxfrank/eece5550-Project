@@ -1,0 +1,15 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# NCLT dataset
+nclt_dataset/
+
+# Generated experiment results
+ekf_results.csv
+eskf_results.csv
+ground_truth_trajectory.png
+
+aligned_trajectories.csv
+rpe_results.csv
