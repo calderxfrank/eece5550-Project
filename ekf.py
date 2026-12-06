@@ -8,41 +8,13 @@ Extended Kalman Filter for mobile robot state estimation.
 Connects to all data streams broadcast by data_stream.py and
 processes each in a dedicated thread.
 
-Usage
------
-    python ekf.py [--print STREAM]
-
-    --print STREAM   Print decoded records from the named stream to stdout.
-                     Valid names: odometry, imu, imu_euler,
-                                  velodyne_hits, velodyne_sync
-
-Stream ports (must match data_stream.py port assignment order)
---------------------------------------------------------------
+Stream ports
+--------------------------
     odometry       50000
     imu            50001
     imu_euler      50002
     velodyne_hits  50003
     velodyne_sync  50004
-
-EKF state vector (following NCLT paper Section 4)
---------------------------------------------------
-    x = [x, y, phi, theta, psi, p, q, r]^T
-
-    x, y        : 2D position in local frame (metres)
-    phi         : roll  (rad)
-    theta       : pitch (rad)
-    psi         : heading / yaw (rad)
-    p, q, r     : body-frame angular rates (rad/s)
-
-Process model  — odometry stream (Section 4, Eq. 8)
-    New odometry poses drive the state forward via the differential-drive
-    / constant-velocity model.  Because we receive pre-integrated odometry
-    (not raw wheel speeds), we back out vc and delta_psi from consecutive
-    odometry poses and use them as the control input.
-
-Measurement updates
-    IMU euler  (ms25_euler.csv) — observes [phi, theta, psi] (Eq. 10)
-    IMU rates  (ms25.csv)       — observes [p, q, r]          (Eq. 10)
 
 Output
 ------
@@ -59,7 +31,6 @@ import struct
 import threading
 import time
 from dataclasses import dataclass
-from typing import Callable, Optional
 
 import numpy as np
 import matplotlib.pyplot as plt
@@ -111,9 +82,8 @@ class ImuEulerRecord:
 @dataclass
 class VelodyneHitsPacket:
     """One packet from velodyne_hits.bin."""
-    utime: int        # µs
+    utime: int
     num_hits: int
-    # Each point: (x_m, y_m, z_m, intensity, laser_id)
     points: list[tuple[float, float, float, int, int]]
 
 
@@ -122,11 +92,10 @@ class VelodyneSyncScan:
     """One scan from velodyne_sync/."""
     utime: int 
     num_pts: int
-    # Each point: (x_m, y_m, z_m, intensity, laser_id)
     points: list[tuple[float, float, float, int, int]]
 
 
-def _recv_exactly(sock: socket.socket, n: int) -> Optional[bytes]:
+def _recv_exactly(sock: socket.socket, n: int) -> bytes | None:
     """Read exactly n bytes from sock; return None on EOF or error."""
     buf = bytearray()
     while len(buf) < n:
@@ -143,7 +112,7 @@ def _connect_with_retry(
     port: int,
     stop_event: threading.Event,
     retry_interval: float = 2.0,
-) -> Optional[socket.socket]:
+) -> socket.socket | None:
     """Keep trying to connect until successful or stop_event is set."""
     while not stop_event.is_set():
         try:
@@ -164,7 +133,7 @@ class _BaseReader:
         self.port = port
         self.print_stream = print_stream
         self._stop = threading.Event()
-        self._thread: Optional[threading.Thread] = None
+        self._thread: threading.Thread | None = None
 
     def start(self):
         self._thread = threading.Thread(
@@ -203,7 +172,7 @@ class CsvReader(_BaseReader):
         name: str,
         port: int,
         print_stream: bool,
-        decode_fn: Callable[[list[str]], object],
+        decode_fn,
         ekf: "ExtendedKalmanFilter",
         delimiter: str = ",",
     ):
@@ -326,14 +295,14 @@ class VelSyncReader(_BaseReader):
 
     def _read_loop(self, sock: socket.socket):
         while not self._stop.is_set():
-            # --- Per-scan header ---
+            # Per-scan header
             hdr_raw = _recv_exactly(sock, self._HDR_SZ)
             if hdr_raw is None:
                 print("Server closed connection")
                 break
             utime, num_pts = struct.unpack(self._HDR_FMT, hdr_raw)
 
-            # --- Points ---
+            # Points
             points_raw = _recv_exactly(sock, num_pts * self._POINT_SZ)
             if points_raw is None:
                 break
@@ -410,27 +379,22 @@ def _wrap_angle(a: float) -> float:
 
 class ExtendedKalmanFilter:
     """
-    EKF state estimator following the NCLT odometry model (Section 4).
+    EKF state estimator
     """
-
-    # Process noise — control uncertainty (σ for each wheel speed, heading)
     _SIGMA_VR = 0.05
     _SIGMA_VL = 0.05
     _SIGMA_DPSI = 0.005
 
-    # Process noise — constant-velocity model (rates drift slowly)
     _SIGMA_PHI = 1e-4
     _SIGMA_THETA = 1e-4
     _SIGMA_P  = 1e-3
     _SIGMA_Q = 1e-3
     _SIGMA_R = 1e-3
 
-    # Measurement noise — IMU euler angles
     _SIGMA_MEAS_PHI = 0.01
     _SIGMA_MEAS_THETA = 0.01
     _SIGMA_MEAS_PSI = 0.05
 
-    # Measurement noise — IMU angular rates
     _SIGMA_MEAS_P = 0.05
     _SIGMA_MEAS_Q = 0.05
     _SIGMA_MEAS_R = 0.05
@@ -441,15 +405,14 @@ class ExtendedKalmanFilter:
         self._lock = threading.Lock()
 
         # State mean and covariance — initialized on first odometry message
-        self._x: Optional[np.ndarray] = None
-        self._P: Optional[np.ndarray] = None
-        self._prev_odom: Optional[OdometryRecord] = None
+        self._x: np.ndarray | None = None
+        self._P: np.ndarray | None = None
+        self._prev_odom: OdometryRecord | None = None
 
-        # Latest IMU buffers (most recent measurement, thread-safe via lock)
-        self._last_imu: Optional[ImuRecord] = None
-        self._last_imu_euler: Optional[ImuEulerRecord]  = None
+        # Latest IMU buffers
+        self._last_imu: ImuRecord | None = None
+        self._last_imu_euler: ImuEulerRecord | None = None
 
-        # CSV writer
         self._csv_path = output_csv
         self._csv_file = open(output_csv, "w", newline="")
         self._csv_writer = csv.writer(self._csv_file)
@@ -470,12 +433,12 @@ class ExtendedKalmanFilter:
                 self._initialize(record)
                 return
 
-            dt = (record.utime - self._prev_odom.utime) / 1e6   # µs → s
+            dt = (record.utime - self._prev_odom.utime) / 1e6
             if dt <= 0:
                 return
 
-            dx = record.x   - self._prev_odom.x
-            dy = record.y   - self._prev_odom.y
+            dx = record.x - self._prev_odom.x
+            dy = record.y - self._prev_odom.y
             dist = math.sqrt(dx**2 + dy**2)
             vc = dist / dt
             delta_psi = _wrap_angle(record.heading - self._prev_odom.heading)
@@ -484,15 +447,15 @@ class ExtendedKalmanFilter:
 
             if self._last_imu_euler is not None:
                 self._update_euler(self._last_imu_euler)
-                self._last_imu_euler = None   # consume; don't reuse on next step
+                self._last_imu_euler = None
             if self._last_imu is not None:
                 self._update_rates(self._last_imu)
-                self._last_imu = None         # consume; don't reuse on next step
+                self._last_imu = None
 
             for idx in (self._IPHI, self._ITHETA, self._IPSI):
                 self._x[idx] = _wrap_angle(self._x[idx])
 
-            # --- compute corrections relative to raw odometry ---
+            # compute corrections relative to raw odometry
             corr_x = self._x[self._IX] - record.x
             corr_y = self._x[self._IY] - record.y
             corr_phi = _wrap_angle(self._x[self._IPHI] - record.roll)
@@ -501,7 +464,7 @@ class ExtendedKalmanFilter:
 
             pos_err = math.sqrt(corr_x**2 + corr_y**2)
 
-            # --- write CSV row ---
+            # write CSV row 
             self._csv_writer.writerow([
                 record.utime,
                 f"{record.x:.6f}",   f"{record.y:.6f}",   f"{record.z:.6f}",
@@ -513,7 +476,7 @@ class ExtendedKalmanFilter:
             ])
             self._csv_file.flush()
 
-            # --- trajectory history ---
+            # trajectory history
             self._odom_traj.append((record.x, record.y))
             self._ekf_traj.append((self._x[self._IX], self._x[self._IY]))
 
@@ -530,10 +493,10 @@ class ExtendedKalmanFilter:
             self._last_imu_euler = record
 
     def update_velodyne_hits(self, packet: VelodyneHitsPacket) -> None:
-        pass   # reserved for future lidar update
+        pass
 
     def update_velodyne_sync(self, scan: VelodyneSyncScan) -> None:
-        pass   # reserved for future lidar update
+        pass
 
 
     def finish(self, plot_path: str = "ekf_trajectory.png") -> None:
@@ -552,7 +515,7 @@ class ExtendedKalmanFilter:
 
         fig, axes = plt.subplots(1, 2, figsize=(14, 6))
 
-        # --- trajectory overlay ---
+        # trajectory overlay
         ax = axes[0]
         ax.plot(odom_y, odom_x, linewidth=0.6, color="steelblue",  label="Raw odometry")
         ax.plot(ekf_y,  ekf_x,  linewidth=0.6, color="darkorange", label="EKF estimate")
@@ -563,7 +526,7 @@ class ExtendedKalmanFilter:
         ax.set_aspect("equal")
         ax.grid(True, linewidth=0.3)
 
-        # --- position correction magnitude over time ---
+        # position correction magnitude over time
         ax2 = axes[1]
         n = len(odom_x)
         corr = [math.sqrt((ekf_x[i] - odom_x[i])**2 + (ekf_y[i] - odom_y[i])**2) for i in range(n)]
@@ -585,7 +548,7 @@ class ExtendedKalmanFilter:
             record.roll,
             record.pitch,
             record.heading,
-            0.0, 0.0, 0.0,   # angular rates unknown at startup
+            0.0, 0.0, 0.0,
         ], dtype=float)
 
         # Initial covariance — small for position/angles from first odometry,
@@ -607,16 +570,16 @@ class ExtendedKalmanFilter:
         x = self._x
         P = self._P
 
-        phi   = x[self._IPHI]
+        phi = x[self._IPHI]
         theta = x[self._ITHETA]
-        psi   = x[self._IPSI]
+        psi = x[self._IPSI]
         p, q, r = x[self._IP], x[self._IQ], x[self._IR]
 
-        # Euler-rate equations  (Eq. 7)
-        phi_dot   = p + q * math.sin(phi) * math.tan(theta) + r * math.cos(phi) * math.tan(theta)
+        # Euler-rate equations
+        phi_dot = p + q * math.sin(phi) * math.tan(theta) + r * math.cos(phi) * math.tan(theta)
         theta_dot = q * math.cos(phi) - r * math.sin(phi)
 
-        # State prediction  (Eq. 8)
+        # State prediction
         # Position is integrated using the heading psi (yaw).
         x_pred = np.array([
             x[self._IX]     + vc * math.cos(psi) * dt,
@@ -627,32 +590,34 @@ class ExtendedKalmanFilter:
             p, q, r,
         ])
 
-        # --- Jacobian of f w.r.t. state  F = df/dx  (8×8) ---
+        # Jacobian of f w.r.t. state  F = df/dx  (8×8)
         F = np.eye(8)
-        # d(x_next)/d(psi)  — position depends on heading, not pitch
+
         F[self._IX, self._IPSI] = -vc * math.sin(psi) * dt
         F[self._IY, self._IPSI] =  vc * math.cos(psi) * dt
+
         # d(phi_next)/d(phi, theta, p, q, r)
         F[self._IPHI, self._IPHI] = 1 + (q * math.cos(phi) - r * math.sin(phi)) * math.tan(theta) * dt
         F[self._IPHI, self._ITHETA] = (q * math.sin(phi) + r * math.cos(phi)) / (math.cos(theta)**2 + 1e-12) * dt
         F[self._IPHI, self._IP] = dt
         F[self._IPHI, self._IQ] = math.sin(phi) * math.tan(theta) * dt
         F[self._IPHI, self._IR] = math.cos(phi) * math.tan(theta) * dt
+
         # d(theta_next)/d(phi, q, r)
         F[self._ITHETA, self._IPHI] = (-q * math.sin(phi) - r * math.cos(phi)) * dt
         F[self._ITHETA, self._IQ] =  math.cos(phi) * dt
         F[self._ITHETA, self._IR] = -math.sin(phi) * dt
 
-        # --- Jacobian of f w.r.t. control  G = df/du  (8×3) ---
+        # Jacobian of f w.r.t. control  G = df/du  (8×3)
         # u = [vc, vc, delta_psi]  (vr ≈ vl ≈ vc here)
         G = np.zeros((8, 3))
         G[self._IX, 0] = 0.5 * math.cos(psi) * dt   # d(x)/d(vr)
         G[self._IX, 1] = 0.5 * math.cos(psi) * dt   # d(x)/d(vl)
         G[self._IY, 0] = 0.5 * math.sin(psi) * dt
         G[self._IY, 1] = 0.5 * math.sin(psi) * dt
-        G[self._IPSI, 2]  = 1.0                           # d(psi)/d(delta_psi)
+        G[self._IPSI, 2]  = 1.0 # d(psi)/d(delta_psi)
 
-        # --- Process noise covariance  Q  (Eq. 9) ---
+        # Process noise covariance  Q
         Q_ctrl = np.diag([
             self._SIGMA_VR**2,
             self._SIGMA_VL**2,
@@ -673,8 +638,6 @@ class ExtendedKalmanFilter:
         self._P = F @ P @ F.T + Q
 
     def _update_euler(self, rec: ImuEulerRecord) -> None:
-        # Observation: z = [phi, theta, psi]
-        # H selects rows 2, 3, 4 from the state
         H = np.zeros((3, 8))
         H[0, self._IPHI]   = 1.0
         H[1, self._ITHETA] = 1.0
@@ -691,8 +654,6 @@ class ExtendedKalmanFilter:
 
 
     def _update_rates(self, rec: ImuRecord) -> None:
-        # Observation: z = [p, q, r]
-        # H selects rows 5, 6, 7 from the state
         H = np.zeros((3, 8))
         H[0, self._IP] = 1.0
         H[1, self._IQ] = 1.0
@@ -715,20 +676,22 @@ class ExtendedKalmanFilter:
         wrap_angles: bool = False,
     ) -> None:
         P = self._P
-        S = H @ P @ H.T + R                        # innovation covariance
-        K = P @ H.T @ np.linalg.inv(S)             # Kalman gain
+        S = H @ P @ H.T + R # innovation covariance
+        K = P @ H.T @ np.linalg.inv(S) # Kalman gain
         innov = z - H @ self._x
+       
         # Wrap angle innovations element-wise when the measurement is angular.
         if wrap_angles:
             innov = np.array([_wrap_angle(v) for v in innov])
         self._x = self._x + K @ innov
+        
         # Joseph form: numerically stable, keeps P symmetric and positive-definite.
         IKH = np.eye(8) - K @ H
         self._P = IKH @ P @ IKH.T + K @ R @ K.T
 
 
 def _build_readers(
-    print_stream: Optional[str],
+    print_stream: str | None,
     ekf: "ExtendedKalmanFilter",
 ) -> list[_BaseReader]:
     def should_print(name: str) -> bool:
