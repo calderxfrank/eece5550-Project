@@ -16,3 +16,5 @@ odom_imu_gt_results/
 compare_ekf_and_baselines_results/
 
 compare_ekf_and_eskf_results/
+
+test_data/
