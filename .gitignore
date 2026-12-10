@@ -11,5 +11,11 @@ ekf_results.csv
 eskf_results.csv
 ground_truth_trajectory.png
 
-aligned_trajectories.csv
-rpe_results.csv
+#aligned_trajectories.csv
+#rpe_results.csv
+
+odom_imu_gt_results/
+
+compare_ekf_and_baselines_results/
+
+compare_ekf_and_eskf_results/
