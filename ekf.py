@@ -444,7 +444,10 @@ class ExtendedKalmanFilter:
             delta_psi = _wrap_angle(record.heading - self._prev_odom.heading)
 
             self._predict(vc, delta_psi, dt)
-
+            self._x[self._IPSI] = record.heading
+            self._P[self._IPSI, :] = 0.0
+            self._P[:, self._IPSI] = 0.0
+            self._P[self._IPSI, self._IPSI] = self._SIGMA_DPSI**2
             if self._last_imu_euler is not None:
                 self._update_euler(self._last_imu_euler)
                 self._last_imu_euler = None
@@ -638,18 +641,16 @@ class ExtendedKalmanFilter:
         self._P = F @ P @ F.T + Q
 
     def _update_euler(self, rec: ImuEulerRecord) -> None:
-        H = np.zeros((3, 8))
+        H = np.zeros((2, 8))
         H[0, self._IPHI]   = 1.0
         H[1, self._ITHETA] = 1.0
-        H[2, self._IPSI]   = 1.0
 
         R = np.diag([
             self._SIGMA_MEAS_PHI**2,
             self._SIGMA_MEAS_THETA**2,
-            self._SIGMA_MEAS_PSI**2,
         ])
 
-        z = np.array([rec.roll, rec.pitch, rec.heading])
+        z = np.array([rec.roll, rec.pitch])
         self._measurement_update(H, R, z, wrap_angles=True)
 
 

@@ -191,7 +191,8 @@ class StreamWorker:
 
     def _stream_csv(self, conn: socket.socket):
         ts_col = self.config.timestamp_col
-        prev_ts: Optional[float] = None
+        wall_start: Optional[float] = None   # wall clock at first record
+        data_start: Optional[float] = None   # dataset timestamp at first record
 
         with open(self.config.file_path, "rb") as f:
             # Detect delimiter and whether a header row is present.
@@ -216,19 +217,26 @@ class StreamWorker:
                     continue
 
                 try:
-                    # Timestamps are in microseconds; convert to seconds
-                    # before computing the inter-record delay.
+                    # Timestamps are in microseconds; convert to seconds.
                     ts = float(row[ts_col]) / 1e6
                 except (IndexError, ValueError) as exc:
                     self.log.warning("Skipping malformed row: %s (%s)", row, exc)
                     continue
 
-                # Pace replay by inter-record timestamp differences.
-                if prev_ts is not None:
-                    delay = ts - prev_ts
-                    if delay > 0:
-                        time.sleep(delay)
-                prev_ts = ts
+                # Anchor both clocks to the first record so all streams
+                # share the same real-time reference.  For each subsequent
+                # record, sleep only the remaining lead time — i.e. how far
+                # ahead of wall clock the dataset timestamp is.  This prevents
+                # sleep inaccuracies from accumulating into drift.
+                if wall_start is None:
+                    wall_start = time.monotonic()
+                    data_start = ts
+                else:
+                    elapsed_wall = time.monotonic() - wall_start
+                    elapsed_data = ts - data_start
+                    lead = elapsed_data - elapsed_wall
+                    if lead > 0:
+                        time.sleep(lead)
 
                 # Reconstruct and send the original row as raw bytes,
                 # preserving the detected delimiter.
