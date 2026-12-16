@@ -9,12 +9,21 @@ nclt_dataset/
 # Generated experiment results
 ekf_results.csv
 eskf_results.csv
+eskf_offline_results.csv
+eskf_lidar_offline_results.csv
+lidar_updates.csv
+tune_results.csv
 ground_truth_trajectory.png
+eskf_trajectory.png
+eskf_offline_trajectory.png
+eskf_lidar_offline_trajectory.png
 
 odom_imu_gt_results/
-
 compare_ekf_and_baselines_results/
-
 compare_ekf_and_eskf_results/
+level2_comparison_results/
+level3_results/
+level3_results_sev2/
+slide3_results/
 
 test_data/

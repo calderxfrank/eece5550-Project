@@ -44,7 +44,7 @@ import matplotlib.pyplot as plt
 # =========================================================
 
 EKF_FILE = Path("ekf_results.csv")
-ESKF_FILE = Path("eskf_results.csv")
+ESKF_FILE = Path("eskf_lidar_offline_results.csv")
 
 GROUND_TRUTH_FILE = Path(
     "nclt_dataset/ground_truth/groundtruth_2012-09-28.csv"
